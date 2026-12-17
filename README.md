@@ -11,9 +11,10 @@ Bloomin8 frames natively support **Schedule Pull** (`PUT /upstream/pull_settings
 3. Each night at your chosen time (default `03:00` local time), the frame wakes itself up, calls `GET /eink_pull`, receives a smart-cropped JPEG sized for its e-ink panel plus the next night's wake timestamp (`next_cron_time`), updates the display, reports status to `/eink_signal`, and goes back to sleep.
 
 ### Adding Photos (Both Workflows Supported)
-- **Your wife (or you) in Synology Photos**: Tap **"Add to Album"** on any backed-up mobile photo in the Synology Photos app and pick your `Bloomin8` album. No files are duplicated.
-- **Direct file upload**: Drop image files (`JPG`, `PNG`, `HEIC`, `WebP`) into the NAS `/photos` folder **or** upload them directly from the built-in web UI at `http://<NAS_IP>:8765/`.
+- **Your wife (or you) in Synology Photos**: Tap **"Add to Album"** on any backed-up mobile photo in the Synology Photos app and pick your `Bloomin8` album. No files are duplicated. (iPhone HEIC photos are supported automatically via Synology Photos's pre-transcoded `xl` JPEG preview!)
+- **Direct file upload**: Drop image files (`JPG`, `PNG`, `GIF`) into the NAS `/photos` folder **or** upload them directly from the built-in web UI at `http://<NAS_IP>:8765/`.
 - **Smart rotation**: Newly added photos are automatically prioritized on the next rotation, and previously shown photos won't repeat until the album cycles through.
+- **Zero dependencies (`FROM scratch`)**: Written in pure Go using only the standard library — ~10 MB static container image with no OS packages or third-party dependencies to patch.
 
 ---
 
@@ -76,8 +77,7 @@ ghcr.io/esteth/bloominology:latest
 ## Local Development & Tests
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt pytest
-pytest -v
+go vet ./...
+go test -v ./...
+go run ./cmd/bloominology
 ```

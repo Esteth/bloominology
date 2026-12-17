@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bloominology — Bloomin8 + Synology Photos</title>
+  <style>
+    :root {
+      --bg: #f6f5f0; --card: #ffffff; --text: #1f2328; --muted: #59636e;
+      --border: #e1dfd8; --accent: #2c6e49; --accent-hover: #215437; --danger: #b42318;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { margin: 0 0 4px; font-size: 1.6rem; }
+    .sub { color: var(--muted); margin: 0 0 24px; font-size: 0.95rem; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; }
+    .stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #f0eee8; font-size: 0.92rem; }
+    .stat:last-child { border-bottom: none; }
+    .muted { color: var(--muted); }
+    .err { color: var(--danger); font-size: 0.88rem; margin-top: 8px; }
+    .ok { color: var(--accent); font-size: 0.88rem; margin-top: 8px; }
+    .btn {
+      display: inline-block; background: var(--accent); color: #fff; border: none;
+      border-radius: 8px; padding: 8px 14px; font-size: 0.9rem; cursor: pointer;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn.sec { background: #e8e6df; color: var(--text); }
+    .btn.sec:hover { background: #dcd9cf; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
+    input[type="text"] {
+      padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.9rem;
+    }
+    .preview-box {
+      margin-top: 12px; text-align: center; background: #efede6;
+      border-radius: 10px; padding: 12px; min-height: 200px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .preview-box img { max-width: 100%; max-height: 420px; border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); }
+    code { background: #efede6; padding: 2px 5px; border-radius: 4px; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Bloominology</h1>
+    <p class="sub">Nightly Synology Photos rotation for your Bloomin8 E-Ink Frame</p>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Status &amp; Photo Pool</h2>
+        <div id="status-rows">Loading...</div>
+        <div class="row">
+          <button class="btn" onclick="syncNow()">Sync Album Now</button>
+          <button class="btn sec" onclick="rotateNow()">Preview Next Photo</button>
+        </div>
+        <div id="sync-msg"></div>
+      </div>
+
+      <div class="card">
+        <h2>Current Rendered Photo</h2>
+        <div id="current-meta" class="muted" style="font-size:0.9rem;">None yet</div>
+        <div class="preview-box" id="preview-box">
+          <span class="muted">Click "Preview Next Photo" or wait for the next pull</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Upload Photo to Drop-in Folder</h2>
+        <p class="muted" style="font-size:0.9rem;margin-top:0;">
+          Add extra photos directly into the rotation pool (JPG, PNG, GIF).
+        </p>
+        <form id="upload-form" class="row">
+          <input type="file" id="photo-file" accept=".jpg,.jpeg,.png,.gif" required />
+          <button type="submit" class="btn">Upload</button>
+        </form>
+        <div id="upload-msg"></div>
+      </div>
+
+      <div class="card">
+        <h2>One-Time Frame Setup</h2>
+        <p class="muted" style="font-size:0.9rem;margin-top:0;">
+          Press the physical button on your Bloomin8 frame to wake it, then click Configure to bind it to this NAS.
+        </p>
+        <div class="row">
+          <input type="text" id="frame-ip" placeholder="Bloomin8 IP (e.g. 192.168.1.128)" style="flex:1;" />
+          <button class="btn" onclick="setupFrame(null)">Configure (Nightly)</button>
+          <button class="btn sec" onclick="setupFrame(60)">Test Pull in 60s</button>
+        </div>
+        <div id="setup-msg"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    async function loadStatus() {
+      const res = await fetch('/api/status');
+      const d = await res.json();
+      if (d.bloomin8_ip && !document.getElementById('frame-ip').value) {
+        document.getElementById('frame-ip').value = d.bloomin8_ip;
+      }
+      const devices = Object.entries(d.devices || {});
+      const devSummary = devices.length
+        ? devices.map(([id, s]) => `${id}: ${s.battery ?? '?'}% batt, last pull ${s.last_pull_at || 'never'}`).join('<br>')
+        : 'Waiting for first pull';
+
+      const albumTxt = d.synology.enabled
+        ? (d.synology.album ? `${d.synology.album.name} (${d.synology.album.space})` : 'Not synced yet')
+        : 'Disabled (local folder only)';
+
+      document.getElementById('status-rows').innerHTML = `
+        <div class="stat"><span class="muted">Schedule (${d.tz})</span><span><code>${d.schedule_times}</code></span></div>
+        <div class="stat"><span class="muted">Next Wake (UTC)</span><span><code>${d.next_scheduled_wake_utc}</code></span></div>
+        <div class="stat"><span class="muted">Frame Resolution</span><span>${d.frame_resolution}</span></div>
+        <div class="stat"><span class="muted">Synology Album</span><span>${albumTxt}</span></div>
+        <div class="stat"><span class="muted">Photos in Pool</span><span>${d.photos.total} (${d.photos.synology} Synology + ${d.photos.local} local)</span></div>
+        <div class="stat"><span class="muted">Frame Telemetry</span><span style="text-align:right">${devSummary}</span></div>
+        ${d.synology.last_sync_error ? `<div class="err">Sync error: ${d.synology.last_sync_error}</div>` : ''}
+      `;
+
+      if (d.current && d.current.published_filename) {
+        document.getElementById('current-meta').textContent =
+          `${d.current.filename} (${d.current.source}) — rendered ${d.current.updated_at}`;
+        document.getElementById('preview-box').innerHTML =
+          `<img src="/images/${encodeURIComponent(d.current.published_filename)}?t=${Date.now()}" alt="Current frame photo" />`;
+      }
+    }
+
+    async function syncNow() {
+      const el = document.getElementById('sync-msg');
+      el.className = 'muted'; el.textContent = 'Syncing...';
+      const res = await fetch('/api/sync', { method: 'POST' });
+      const d = await res.json();
+      el.className = d.error ? 'err' : 'ok';
+      el.textContent = d.error ? `Error: ${d.error}` : `Synced! ${d.total} photos ready (${d.synology} Synology, ${d.local} local).`;
+      loadStatus();
+    }
+
+    async function rotateNow() {
+      const el = document.getElementById('sync-msg');
+      el.className = 'muted'; el.textContent = 'Rendering next photo...';
+      const res = await fetch('/api/rotate', { method: 'POST' });
+      const d = await res.json();
+      if (!res.ok) { el.className = 'err'; el.textContent = d.detail || 'Failed'; return; }
+      el.className = 'ok'; el.textContent = `Rendered: ${d.filename}`;
+      loadStatus();
+    }
+
+    document.getElementById('upload-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const el = document.getElementById('upload-msg');
+      const fileInput = document.getElementById('photo-file');
+      if (!fileInput.files.length) return;
+      const fd = new FormData();
+      fd.append('file', fileInput.files[0]);
+      el.className = 'muted'; el.textContent = 'Uploading...';
+      const res = await fetch('/api/upload', { method: 'POST', body: fd });
+      const d = await res.json();
+      if (!res.ok) { el.className = 'err'; el.textContent = d.detail || 'Upload failed'; return; }
+      el.className = 'ok'; el.textContent = `Uploaded ${d.filename}! It will be prioritized in rotation.`;
+      fileInput.value = '';
+      loadStatus();
+    });
+
+    async function setupFrame(pullInSeconds) {
+      const el = document.getElementById('setup-msg');
+      const frameIp = document.getElementById('frame-ip').value.trim();
+      el.className = 'muted'; el.textContent = 'Contacting Bloomin8 frame...';
+      const res = await fetch('/api/setup-frame', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ frame_ip: frameIp || null, pull_in_seconds: pullInSeconds })
+      });
+      const d = await res.json();
+      if (!res.ok) { el.className = 'err'; el.textContent = d.detail || 'Setup failed'; return; }
+      const info = d.device_info || {};
+      el.className = 'ok';
+      el.textContent = `Configured ${info.name || frameIp} (${info.width}x${info.height}, ${info.battery ?? '?'}% batt). First pull: ${d.first_cron_time_utc}`;
+    }
+
+    loadStatus();
+  </script>
+</body>
+</html>

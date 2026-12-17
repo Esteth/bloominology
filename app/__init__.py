@@ -1,1 +1,0 @@
-# Bloominology package

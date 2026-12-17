@@ -1,7 +1,5 @@
 .env
 data/
 photos/
-__pycache__/
-*.pyc
-.pytest_cache/
-.venv/
+bloominology
+bloominology.exe

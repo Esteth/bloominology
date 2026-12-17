@@ -1,24 +1,21 @@
-FROM python:3.12-slim
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libheif1 \
-    libjpeg62-turbo \
-    zlib1g \
-    tzdata \
-    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY go.mod ./
+COPY cmd ./cmd
+COPY internal ./internal
 
-WORKDIR /app
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w" -o /out/bloominology ./cmd/bloominology
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+FROM scratch
 
-COPY app ./app
-
-RUN mkdir -p /data /photos
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=builder /out/bloominology /bloominology
 
 EXPOSE 8765
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8765"]
+ENTRYPOINT ["/bloominology"]
