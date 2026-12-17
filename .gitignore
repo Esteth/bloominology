@@ -1,5 +1,5 @@
 .env
-data/
-photos/
-bloominology
-bloominology.exe
+/data/
+/photos/
+/bloominology
+/bloominology.exe
