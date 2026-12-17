@@ -1,0 +1,14 @@
+services:
+  bloominology:
+    image: ghcr.io/esteth/bloominology:latest
+    container_name: bloominology
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8765}:8765"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+      - ./photos:/photos
+    environment:
+      - TZ=${TZ:-America/New_York}
