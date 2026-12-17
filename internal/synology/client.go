@@ -226,39 +226,58 @@ func (c *Client) ListAlbums(ctx context.Context, space string) ([]Album, error) 
 	}
 
 	if space == "personal" || space == "both" {
+		// 1. Personal + shared-with-me albums (DSM 7.2+ category=normal_share_with_me)
 		if raw, err := c.callJSON(ctx, url.Values{
 			"api":      {"SYNO.Foto.Browse.Album"},
 			"version":  {"2"},
 			"method":   {"list"},
 			"offset":   {"0"},
 			"limit":    {"500"},
-			"category": {"normal"},
+			"category": {"normal_share_with_me"},
 		}, true); err == nil {
 			addList("personal", raw)
 		} else {
-			log.Printf("Could not list personal albums: %v", err)
+			log.Printf("SYNO.Foto.Browse.Album (v2, normal_share_with_me): %v", err)
 		}
 
+		// 2. Fallback: SYNO.Foto.Browse.Album v1 without category filter
+		if raw, err := c.callJSON(ctx, url.Values{
+			"api":     {"SYNO.Foto.Browse.Album"},
+			"version": {"1"},
+			"method":  {"list"},
+			"offset":  {"0"},
+			"limit":   {"500"},
+		}, true); err == nil {
+			addList("personal", raw)
+		} else {
+			log.Printf("SYNO.Foto.Browse.Album (v1): %v", err)
+		}
+
+		// 3. Explicitly list albums shared with this user (e.g. spouse/admin shared album)
 		if raw, err := c.callJSON(ctx, url.Values{
 			"api":     {"SYNO.Foto.Sharing.Misc"},
-			"version": {"2"},
-			"method":  {"list_shared_with_me"},
+			"version": {"1"},
+			"method":  {"list_shared_with_me_album"},
 			"offset":  {"0"},
 			"limit":   {"500"},
 		}, true); err == nil {
 			addList("shared_with_me", raw)
+		} else {
+			log.Printf("SYNO.Foto.Sharing.Misc (list_shared_with_me_album): %v", err)
 		}
 	}
 
 	if space == "shared" || space == "both" {
 		if raw, err := c.callJSON(ctx, url.Values{
 			"api":     {"SYNO.FotoTeam.Browse.Album"},
-			"version": {"2"},
+			"version": {"1"},
 			"method":  {"list"},
 			"offset":  {"0"},
 			"limit":   {"500"},
 		}, true); err == nil {
 			addList("team", raw)
+		} else {
+			log.Printf("SYNO.FotoTeam.Browse.Album (v1): %v", err)
 		}
 	}
 
