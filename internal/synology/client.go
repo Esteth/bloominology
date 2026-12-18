@@ -364,14 +364,16 @@ func (c *Client) ListAlbumPhotos(ctx context.Context, album Album) ([]Photo, err
 			"api":        {apiName},
 			"version":    {"1"},
 			"method":     {"list"},
-			"album_id":   {strconv.Itoa(album.ID)},
 			"offset":     {strconv.Itoa(offset)},
 			"limit":      {strconv.Itoa(limit)},
-			"type":       {"photo"},
 			"additional": {`["thumbnail"]`},
 		}
+		// In Synology Photos, passphrase and album_id are mutually exclusive:
+		// shared albums must be queried by passphrase alone (passing both returns code=120).
 		if album.Passphrase != "" {
 			params.Set("passphrase", album.Passphrase)
+		} else {
+			params.Set("album_id", strconv.Itoa(album.ID))
 		}
 
 		raw, err := c.callJSON(ctx, params, true)
@@ -387,7 +389,8 @@ func (c *Client) ListAlbumPhotos(ctx context.Context, album Album) ([]Photo, err
 		}
 
 		for _, it := range parsed.List {
-			if strings.ToLower(it.Type) != "photo" && it.Type != "" {
+			itemType := strings.ToLower(it.Type)
+			if itemType == "video" {
 				continue
 			}
 			ext := strings.ToLower(filepath.Ext(it.Filename))
