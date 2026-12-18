@@ -61,8 +61,9 @@ type Client struct {
 	password string
 	http     *http.Client
 
-	mu  sync.Mutex
-	sid string
+	mu        sync.Mutex
+	sid       string
+	synoToken string
 }
 
 func NewClient(baseURL, username, password string, verifySSL bool) *Client {
@@ -89,16 +90,18 @@ type apiEnvelope struct {
 }
 
 func (c *Client) Login(ctx context.Context) (string, error) {
+	// Use SYNO.API.Auth v6 on /webapi/entry.cgi without a restrictive session scope
+	// so non-admin Synology Photos users authenticate cleanly without 402 errors.
 	form := url.Values{
-		"api":     {"SYNO.API.Auth"},
-		"version": {"3"},
-		"method":  {"login"},
-		"account": {c.username},
-		"passwd":  {c.password},
-		"session": {"SynologyPhotos"},
-		"format":  {"sid"},
+		"api":               {"SYNO.API.Auth"},
+		"version":           {"6"},
+		"method":            {"login"},
+		"account":           {c.username},
+		"passwd":            {c.password},
+		"format":            {"sid"},
+		"enable_syno_token": {"yes"},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/webapi/auth.cgi", strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/webapi/entry.cgi", strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
 	}
@@ -121,7 +124,8 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("synology login failed (error code %d)", code)
 	}
 	var data struct {
-		SID string `json:"sid"`
+		SID       string `json:"sid"`
+		SynoToken string `json:"synotoken"`
 	}
 	if err := json.Unmarshal(env.Data, &data); err != nil || data.SID == "" {
 		return "", fmt.Errorf("synology login succeeded without sid")
@@ -129,29 +133,36 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 
 	c.mu.Lock()
 	c.sid = data.SID
+	c.synoToken = data.SynoToken
 	c.mu.Unlock()
 	log.Printf("Authenticated with Synology DSM at %s as %s", c.baseURL, c.username)
 	return data.SID, nil
 }
 
-func (c *Client) getSID(ctx context.Context) (string, error) {
+func (c *Client) getAuth(ctx context.Context) (string, string, error) {
 	c.mu.Lock()
-	sid := c.sid
+	sid, tok := c.sid, c.synoToken
 	c.mu.Unlock()
 	if sid != "" {
-		return sid, nil
+		return sid, tok, nil
 	}
-	return c.Login(ctx)
+	if _, err := c.Login(ctx); err != nil {
+		return "", "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sid, c.synoToken, nil
 }
 
 func (c *Client) clearSID() {
 	c.mu.Lock()
 	c.sid = ""
+	c.synoToken = ""
 	c.mu.Unlock()
 }
 
 func (c *Client) callJSON(ctx context.Context, params url.Values, retryAuth bool) (json.RawMessage, error) {
-	sid, err := c.getSID(ctx)
+	sid, synoToken, err := c.getAuth(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +175,9 @@ func (c *Client) callJSON(ctx context.Context, params url.Values, retryAuth bool
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/webapi/entry.cgi?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
+	}
+	if synoToken != "" {
+		req.Header.Set("X-SYNO-TOKEN", synoToken)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -203,7 +217,7 @@ type albumListResp struct {
 
 func (c *Client) ListAlbums(ctx context.Context, space string) ([]Album, error) {
 	// Authenticate upfront so connection/credential errors surface immediately
-	if _, err := c.getSID(ctx); err != nil {
+	if _, _, err := c.getAuth(ctx); err != nil {
 		return nil, err
 	}
 
@@ -419,7 +433,7 @@ func (c *Client) DownloadPhoto(ctx context.Context, photo Photo) ([]byte, error)
 }
 
 func (c *Client) downloadOriginal(ctx context.Context, photo Photo, retryAuth bool) ([]byte, error) {
-	sid, err := c.getSID(ctx)
+	sid, synoToken, err := c.getAuth(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -438,13 +452,13 @@ func (c *Client) downloadOriginal(ctx context.Context, photo Photo, retryAuth bo
 	if photo.Passphrase != "" {
 		params.Set("passphrase", photo.Passphrase)
 	}
-	return c.downloadBytes(ctx, params, retryAuth, func() ([]byte, error) {
+	return c.downloadBytes(ctx, params, synoToken, retryAuth, func() ([]byte, error) {
 		return c.downloadOriginal(ctx, photo, false)
 	})
 }
 
 func (c *Client) downloadXLThumbnail(ctx context.Context, photo Photo, retryAuth bool) ([]byte, error) {
-	sid, err := c.getSID(ctx)
+	sid, synoToken, err := c.getAuth(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -466,7 +480,7 @@ func (c *Client) downloadXLThumbnail(ctx context.Context, photo Photo, retryAuth
 	if photo.Passphrase != "" {
 		params.Set("passphrase", photo.Passphrase)
 	}
-	return c.downloadBytes(ctx, params, retryAuth, func() ([]byte, error) {
+	return c.downloadBytes(ctx, params, synoToken, retryAuth, func() ([]byte, error) {
 		return c.downloadXLThumbnail(ctx, photo, false)
 	})
 }
@@ -474,12 +488,16 @@ func (c *Client) downloadXLThumbnail(ctx context.Context, photo Photo, retryAuth
 func (c *Client) downloadBytes(
 	ctx context.Context,
 	params url.Values,
+	synoToken string,
 	retryAuth bool,
 	retryFn func() ([]byte, error),
 ) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/webapi/entry.cgi?"+params.Encode(), nil)
 	if err != nil {
 		return nil, err
+	}
+	if synoToken != "" {
+		req.Header.Set("X-SYNO-TOKEN", synoToken)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
