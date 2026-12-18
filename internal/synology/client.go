@@ -89,7 +89,7 @@ type apiEnvelope struct {
 }
 
 func (c *Client) Login(ctx context.Context) (string, error) {
-	q := url.Values{
+	form := url.Values{
 		"api":     {"SYNO.API.Auth"},
 		"version": {"3"},
 		"method":  {"login"},
@@ -98,13 +98,14 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 		"session": {"SynologyPhotos"},
 		"format":  {"sid"},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/webapi/auth.cgi?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/webapi/auth.cgi", strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("synology auth request failed: %w", err)
+		return "", fmt.Errorf("cannot reach Synology DSM at %s: %w", c.baseURL, err)
 	}
 	defer resp.Body.Close()
 
@@ -201,6 +202,11 @@ type albumListResp struct {
 }
 
 func (c *Client) ListAlbums(ctx context.Context, space string) ([]Album, error) {
+	// Authenticate upfront so connection/credential errors surface immediately
+	if _, err := c.getSID(ctx); err != nil {
+		return nil, err
+	}
+
 	var albums []Album
 	seen := make(map[string]bool)
 
